@@ -48,6 +48,18 @@ export const games: GameEntry[] = [
     publisher: "Chaz Robinson",
   },
   {
+    id: "gungame",
+    title: "Project Gungame",
+    description:
+      "Side-on jetpack shooter with destructible block levels: sandbox, " +
+      "team and capture-the-flag rooms hosted by players, a live level " +
+      "editor, the shop, clans and the community map browser.",
+    cover: "covers/gungame.png",
+    path: "games/gungame/",
+    players: "2-99 players",
+    publisher: "Chaz Robinson",
+  },
+  {
     id: "bomberpengu",
     title: "BomberPengu",
     description:

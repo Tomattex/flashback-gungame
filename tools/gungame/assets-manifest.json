@@ -1,0 +1,51 @@
+{
+  "description": "Remote (non-embedded) assets requested by Project Gungame (gungame1q_secure.swf, sha256 76633856a7a9883320d880bd022353b9d1b25acfe96c98d3f1aa920981bc574d), recovered for static hosting. 'path' is relative to public/games/gungame/. Re-download/verify with tools/gungame/fetch-assets.mjs.",
+  "assets": [
+    {
+      "url": "http://www.multiplayer.gg/gungame/Ambient_Ocean64a.mp3",
+      "path": "remote/gungame/Ambient_Ocean64a.mp3",
+      "source": "wayback",
+      "timestamp": "20170624101911",
+      "sha256": "555f7f47ceea61a05c162bb6f136adfe23d85d012b6ea30f9d88eb82f78be23a",
+      "bytes": 1619690,
+      "mime": "audio/mpeg",
+      "ref": "§_-jp§.as:41 (menu/lobby music, loaded at startup from §_-eG§.as:264 and on changeToPiano)"
+    },
+    {
+      "url": "http://www.multiplayer.gg/gungame/meditari80a.mp3",
+      "path": "remote/gungame/meditari80a.mp3",
+      "source": "wayback",
+      "timestamp": "20170624102158",
+      "sha256": "8f66c9884cc186342b57c815bfd6ba2f99bf30d71dd025ed56cc840040d4e1e2",
+      "bytes": 1283225,
+      "mime": "audio/mpeg",
+      "ref": "§_-jp§.as:69 (changeToElectronic: joining a room §_-S2§.as:481, §_-eG§.as:1130)"
+    },
+    {
+      "url": "http://www.multiplayer.gg/gungame/scripts/weeksurvivalscores.txt",
+      "path": "remote/gungame/scripts/weeksurvivalscores.txt",
+      "source": "wayback",
+      "timestamp": "20170624102431",
+      "sha256": "f288c1b460d820dac745ba4b475d8e04c22753db33d494ed83f7ebb2f31e0d1b",
+      "bytes": 427,
+      "mime": "text/plain",
+      "ref": "ui/SurvivalScoreBox.as:81 (main menu weekly survival top-12, URL-encoded: username1..12, score1..12, cant=13)"
+    }
+  ],
+  "missing": [
+    {
+      "url": "http://www.multiplayer.gg/gungame/ominous_piano_atmosphere80a.mp3",
+      "reason": "Never captured by the Wayback Machine (0 CDX rows for www/non-www, any status; not in the multiplayer.gg domain-wide CDX listing). Not on the Flashpoint Infinity legacy htdocs mirror (404). Requested by §_-jp§.as:82 via changeToSad(), called when the local player creates/hosts a room (§_-S2§.as:315). No IOErrorEvent listener: the host just gets silence."
+    }
+  ],
+  "notRequested": [
+    {
+      "url": "http://www.multiplayer.gg/gungame/graphics/tilesets/{tileset}/{tileset}{n}/{tileset}{n}_{edge}.gif and .../{tileset}{n}_s_{i}.gif",
+      "reason": "Dead code in this build: §_-VU§.as:595 (§_-ZL§) and :614 (§_-eu§) are never called; tiles come from embedded gp1_* classes (§_-VU§.as:639 §_-HT§). Nothing under /gungame/graphics/ was ever archived (0 CDX rows)."
+    },
+    {
+      "url": "http://www.multiplayer.gg/sprites/{path}",
+      "reason": "Dead code in this build: §_-eG§.as:1289 (§_-Jr§) has no callers. Nothing under /sprites/ was ever archived (0 CDX rows)."
+    }
+  ]
+}

@@ -54,6 +54,7 @@ export default defineConfig({
         gallery: resolve(projectDir, "index.html"),
         blastRage: resolve(projectDir, "games/blast-rage-online/index.html"),
         bomberpengu: resolve(projectDir, "games/bomberpengu/index.html"),
+        gungame: resolve(projectDir, "games/gungame/index.html"),
         minigolf: resolve(projectDir, "games/minigolf-tropical-island/index.html"),
         stickarena: resolve(projectDir, "games/stickarena-dimensions/index.html"),
         tinyTanks: resolve(projectDir, "games/tiny-tanks/index.html"),
