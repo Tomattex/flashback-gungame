@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-transform-types test/lib.test.mjs && node --experimental-transform-types test/bomberpengu.test.mjs && node --experimental-transform-types test/minigolf-tropical-island.test.mjs && node --experimental-transform-types test/stickarena-dimensions.test.mjs && node --experimental-transform-types test/stickarena-http.test.mjs && node --experimental-transform-types test/blast-rage-online.test.mjs && node --experimental-transform-types test/tiny-tanks.test.mjs && node --experimental-transform-types test/gungame.test.mjs"
+    "test": "node --experimental-transform-types test/lib.test.mjs && node --experimental-transform-types test/bomberpengu.test.mjs && node --experimental-transform-types test/minigolf-tropical-island.test.mjs && node --experimental-transform-types test/stickarena-dimensions.test.mjs && node --experimental-transform-types test/stickarena-http.test.mjs && node --experimental-transform-types test/blast-rage-online.test.mjs && node --experimental-transform-types test/tiny-tanks.test.mjs && node --experimental-transform-types test/gungame.test.mjs",
+    "test:e2e": "node test/gungame.e2e.mjs"
   },
   "dependencies": {
     "@ruffle-rs/ruffle": "0.7.0-nightly.2026.10.7",
@@ -16,6 +17,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.1.1",
+    "playwright": "^1.56.1",
     "typescript": "^7.0.2",
     "vite": "^8.1.5"
   }

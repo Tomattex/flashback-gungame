@@ -460,3 +460,23 @@ assert.equal(fresh.importVault({ accounts: [{ ...aliceVault.accounts[0], pwhash:
 console.log('✔ gungame: backend migration & vault healing')
 
 for (const page of [B, C]) stop(page)
+
+// -- traffic counters (?debug): handler names and ChampionActionData flags -------------------
+
+const { createTraffic, recordMessage } = await import('../src/games/gungame/traffic.ts')
+const shimMessage = (name, id, flags) => {
+  const text = (value) => {
+    const bytes = new TextEncoder().encode(value)
+    return [0, 0, bytes.length >> 8, bytes.length & 255, ...bytes]
+  }
+  const body = [7, 0, 0, 0, 3, 6, ...text(name), 4, 0, 0, 0, id, 9, ...text('ChampionActionData'), flags >> 8, flags & 255, 0, 0]
+  return Uint8Array.from(body)
+}
+const traffic = createTraffic()
+// boolArrayToInt([up, down, left, right, reload, swap, bigAim, fireStart, fireReleased]) = 0b1 000100010
+assert.equal(recordMessage(traffic, shimMessage('recvChampionActions', 1, 0b1000100010), 'received'), 'recvChampionActions')
+recordMessage(traffic, shimMessage('recvChampionActions', 1, 0b1000000000), 'received')
+recordMessage(traffic, shimMessage('recvHostProcessChatMessage', 2, 0), 'sent')
+assert.equal(recordMessage(traffic, Uint8Array.of(1, 2, 3), 'sent'), null)
+assert.deepEqual(traffic, { sent: { recvHostProcessChatMessage: 1 }, received: { recvChampionActions: 2 }, moves: { sent: 0, received: 1 }, shots: { sent: 0, received: 1 } })
+console.log('✔ gungame: traffic counters')

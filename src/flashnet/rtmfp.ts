@@ -60,6 +60,8 @@ export interface RtmfpRouterOptions {
   bridge: Bridge;
   endpoint?: string;
   debug?: boolean;
+  /** Sees every NetStream.send() payload a local SWF sends or receives (diagnostics, tests). */
+  onMessage?: (payload: Uint8Array, direction: "sent" | "received") => void;
 }
 
 interface Play {
@@ -120,14 +122,16 @@ export function peerIdOwner(peerId: string): string | null {
 export class RtmfpRouter {
   #bridge: Bridge;
   #debug: boolean;
+  #onMessage: RtmfpRouterOptions["onMessage"];
   #connections = new Map<string, Connection>();
   #outbox = new Map<string, Array<{ data: Uint8Array; at: number }>>();
   #serial = 0;
   #unsubs: Unsubscribe[] = [];
 
-  constructor({ net, bridge, endpoint = RTMFP_ENDPOINT, debug = false }: RtmfpRouterOptions) {
+  constructor({ net, bridge, endpoint = RTMFP_ENDPOINT, debug = false, onMessage }: RtmfpRouterOptions) {
     this.#bridge = bridge;
     this.#debug = debug;
+    this.#onMessage = onMessage;
     this.#unsubs.push(
       net.listen(endpoint, (socket) => this.#accept(socket)),
       bridge.on("message", (_peer, data) => this.#onRemote(data)),
@@ -219,6 +223,7 @@ export class RtmfpRouter {
       case C_SEND: {
         const sid = r.u32();
         const payload = r.rest();
+        this.#onMessage?.(payload, "sent");
         for (const sub of c.subscribers.values()) {
           if (sub.pubSid === sid && sub.accepted) this.#send({ type: B_MESSAGE, to: sub.peer, sid: sub.sid, payload });
         }
@@ -307,6 +312,7 @@ export class RtmfpRouter {
       case B_MESSAGE: {
         const play = c?.plays.get(message.sid);
         if (!c || !play?.active) return;
+        this.#onMessage?.(message.payload, "received");
         this.#toSwf(c, new Writer().u8(S_MESSAGE).u32(message.sid).raw(message.payload));
         return;
       }

@@ -2,6 +2,7 @@ import { createSession, RtmfpRouter, trysteroBridge, VirtualNetwork } from "../.
 import { joinRoom, selfId } from "@trystero-p2p/mqtt";
 import { BASE_PASSWORD, passwordHash, type Vault } from "./backend.ts";
 import { BACKEND_ENDPOINT, gungame, RTMFP_ENDPOINT } from "./game.ts";
+import { createTraffic, recordMessage, type Traffic } from "./traffic.ts";
 
 type RufflePlayerElement = HTMLElement & {
   load?: (config: object) => unknown;
@@ -16,6 +17,8 @@ declare global {
         createPlayerElement?: () => RufflePlayerElement;
       };
     };
+    /** NetStream message counts by handler (`?debug` only; read by the E2E test). */
+    gungameTraffic?: Traffic;
   }
 }
 
@@ -168,7 +171,15 @@ const session = await createSession(gungame({ debug }), {
   bridge: trysteroBridge({ selfId, room: joinRoom({ appId: "flashback-gungame" }, roomCode) }),
   settleMs: 4000,
 });
-const router = new RtmfpRouter({ net, bridge: session.bridge, endpoint: RTMFP_ENDPOINT, debug });
+const traffic = createTraffic();
+const router = new RtmfpRouter({
+  net,
+  bridge: session.bridge,
+  endpoint: RTMFP_ENDPOINT,
+  debug,
+  onMessage: debug ? (payload, direction) => void recordMessage(traffic, payload, direction) : undefined,
+});
+if (debug) window.gungameTraffic = traffic;
 const backendProxy = session.ruffleConfig().socketProxy.find(
   (proxy) => `${proxy.host}:${proxy.port}` === BACKEND_ENDPOINT,
 );
