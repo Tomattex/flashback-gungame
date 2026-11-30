@@ -364,6 +364,7 @@ bob.send('01')
 await sleep(20)
 assert.equal(bob.last('01'), '01_0;MyArena0;', 'and can keep playing')
 
-sessionB.leave(); sessionC.leave(); sessionD.leave(); sessionE.leave()
+// A only crashed off the hub; its session (and server tick interval) still lives in this process.
+sessionA.leave(); sessionB.leave(); sessionC.leave(); sessionD.leave(); sessionE.leave()
 netA.dispose(); netB.dispose(); netC.dispose(); netD.dispose(); netE.dispose()
 console.log('✔ stickarena: capacity, auth, lobby, rooms, relays, kills, kicks, shop, account sync & migration')
