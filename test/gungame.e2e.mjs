@@ -72,6 +72,7 @@ async function openPlayer(name) {
   const context = await browser.newContext({ viewport: { width: 850, height: 600 } })
   const page = await context.newPage()
   const player = { name, context, page, logs: [], errors: [] }
+  players.push(player) // before any wait, so a failed load still gets its screenshot and logs
   const error = (text) => player.errors.push(text)
   page.on('console', (message) => {
     const text = message.text()
@@ -182,9 +183,7 @@ const players = []
 try {
   step(`room ${room} at ${gameUrl}`)
   const alice = await openPlayer('Alice')
-  players.push(alice)
   const bob = await openPlayer('Bob')
-  players.push(bob)
 
   let alicePeer
   await check('connect: guest login and room creation (RTMFP connect + updateroominfo)', async () => {
@@ -257,7 +256,6 @@ try {
     await waitForLog(bob, /\[gungame\] \S+ updateroominfo\.php 0 ->/, 20_000, since)
 
     const carol = await openPlayer('Carol')
-    players.push(carol)
     await guestLogin(carol)
     await joinFirstRoom(carol, bobPeer)
   })
