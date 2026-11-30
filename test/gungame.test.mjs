@@ -1,4 +1,4 @@
-/** RTMFP routing integration test for Project Gungame. */
+/** RTMFP routing, backend and migration integration test for Project Gungame. */
 import assert from 'node:assert/strict'
 
 if (typeof globalThis.CloseEvent === 'undefined') {
@@ -12,8 +12,10 @@ if (typeof globalThis.CloseEvent === 'undefined') {
   }
 }
 
-const { VirtualNetwork, BaseBridge, RtmfpRouter, peerIdOwner } = await import('../src/flashnet/index.ts')
-const { RTMFP_ENDPOINT } = await import('../src/games/gungame/game.ts')
+const { VirtualNetwork, BaseBridge, createSession, RtmfpRouter, peerIdOwner } = await import('../src/flashnet/index.ts')
+const { gungame, RTMFP_ENDPOINT, BACKEND_ENDPOINT } = await import('../src/games/gungame/game.ts')
+const { SK, CLAN_COST, GungameBackend, passwordHash } = await import('../src/games/gungame/backend.ts')
+const { md5 } = await import('../src/games/tiny-tanks/md5.ts')
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 class HubBridge extends BaseBridge {
@@ -44,17 +46,18 @@ const crashHub = (id) => {
 
 const start = async (id) => {
   const net = new VirtualNetwork()
-  const bridge = joinHub(id)
-  const router = new RtmfpRouter({ net, bridge, endpoint: RTMFP_ENDPOINT })
-  return { id, net, bridge, router }
+  const session = await createSession(gungame(), { net, bridge: joinHub(id), settleMs: 40, snapshotMs: 20, closeBridgeOnLeave: false })
+  const router = new RtmfpRouter({ net, bridge: session.bridge, endpoint: RTMFP_ENDPOINT })
+  return { id, net, session, router }
 }
 const stop = (page) => {
   page.router.dispose()
+  page.session.leave()
   page.net.dispose()
 }
 
-const proxyFor = ({ net }, endpoint) => {
-  const proxy = net.ruffleConfig().socketProxy.find(({ host, port }) => `${host}:${port}` === endpoint)
+const proxyFor = ({ session }, endpoint) => {
+  const proxy = session.ruffleConfig().socketProxy.find(({ host, port }) => `${host}:${port}` === endpoint)
   assert.ok(proxy, `proxy for ${endpoint}`)
   return proxy.proxyUrl
 }
@@ -190,6 +193,187 @@ const B = await start('bbb')
 const C = await start('ccc')
 await sleep(80)
 
+// -- backend over the virtual socket (scripts/*.php) -----------------------------------
+
+const backend = async (page) => {
+  const ws = new WebSocket(proxyFor(page, BACKEND_ENDPOINT))
+  ws.binaryType = 'arraybuffer'
+  let buffer = ''
+  let nextId = 1
+  const pending = new Map()
+  const vaults = []
+  ws.onmessage = (event) => {
+    buffer += new TextDecoder().decode(new Uint8Array(event.data))
+    let end
+    while ((end = buffer.indexOf('\0')) !== -1) {
+      const message = JSON.parse(buffer.slice(0, end))
+      buffer = buffer.slice(end + 1)
+      if (message.t === 'php') pending.get(message.id)?.(message.body)
+      if (message.t === 'vault') vaults.push(message.vault)
+    }
+  }
+  await new Promise((resolve) => (ws.onopen = resolve))
+  const send = (message) => ws.send(new TextEncoder().encode(JSON.stringify(message) + '\0'))
+  return {
+    vaults,
+    hello: (vault = {}) => send({ t: 'hello', vault }),
+    php: (script, params) =>
+      new Promise((resolve) => {
+        const id = nextId++
+        pending.set(id, resolve)
+        send({ t: 'php', id, script, params })
+      }),
+  }
+}
+
+const vars = (body) => Object.fromEntries(new URLSearchParams(body))
+/** checkServerReponseHash (§_-hn§/§_-Mf§.as:180-194): md5(body minus its last pair + key) == entirehash. */
+const verified = (body) => {
+  const pairs = body.split('&')
+  assert.match(pairs.pop(), /^entirehash=[0-9a-f]{32}$/, `entirehash is the last pair: ${body}`)
+  // The key BeamEvent.§_-WP§ writes into ChazTools.SK at startup (events/§_-LA§.as:49-54).
+  assert.equal(md5(pairs.join('&') + '4202016k'), vars(body).entirehash, `signed response: ${body}`)
+  return vars(body)
+}
+assert.equal(SK, '4202016k')
+assert.equal(md5('The quick brown fox jumps over the lazy dog'), '9e107d9d372bb6826bd81d3542a419d6')
+
+const pw = passwordHash('pw')
+const pc = passwordHash('pc')
+const stats = { xp: '50', level: '2', prestige: '0', currentsetup: '1,2,3,4,5,6,7,8,9,10,11,12,13,14', tempitems: 'AK47%Shotgun1%', primarycurrency: '1', minsplayed: '3', survivalscore: '120', totalxp: '50', hashstring: 'unchecked' }
+
+assert.equal(A.session.isHost, true)
+const phpA = await backend(A)
+const phpB = await backend(B)
+const phpC = await backend(C)
+for (const client of [phpA, phpB, phpC]) client.hello()
+
+// account6.php: register (task 2), login (task 1, signed), save (task 3), energy (task 4)
+let reply = vars(await phpB.php('account6.php', { task: '2', username: 'Alice', email: 'a@example.com', password: pw, ...stats }))
+assert.equal(reply.code, 'register_success')
+assert.equal(reply.username, 'Alice')
+const aliceId = Number(reply.userid)
+assert.ok(aliceId > 0)
+assert.equal(vars(await phpC.php('account6.php', { task: '2', username: 'alice', password: pw })).code, 'username_taken', 'names are case-insensitive')
+assert.equal(vars(await phpC.php('account6.php', { task: '2', username: 'Bob (guest)', password: pw })).code, 'username_invalid')
+assert.equal(vars(await phpC.php('account6.php', { task: '2', username: 'Carol', password: '' })).code, 'data_incomplete')
+reply = vars(await phpC.php('account6.php', { task: '2', username: 'Carol', password: pc }))
+const carolId = Number(reply.userid)
+
+assert.equal(verified(await phpC.php('account6.php', { task: '1', usernameoremail: 'Nobody', password: pw })).code, 'username_not_found')
+assert.equal(verified(await phpC.php('account6.php', { task: '1', usernameoremail: 'Alice', password: passwordHash('nope') })).code, 'password_incorrect')
+let login = verified(await phpB.php('account6.php', { task: '1', usernameoremail: 'ALICE', password: pw }))
+assert.equal(login.code, 'login_success')
+assert.equal(Number(login.id), aliceId)
+assert.equal(login.username, 'Alice')
+assert.equal(login.level, '2')
+assert.equal(login.currentsetup, stats.currentsetup)
+assert.deepEqual([login.tc, login.ti0, login.ti1], ['2', 'AK47', 'Shotgun1'])
+assert.equal(login.clanemblem, '', 'clanemblem is required even without a clan')
+assert.equal(login.todaysmaxxp, '1550', 'daily XP window = totalxp at day start + 1500')
+assert.ok(Number(login.secondstoreset) > 0 && Number(login.secondstoreset) <= 86400)
+
+const save = (extra) => phpB.php('account6.php', { task: '3', userid: String(aliceId), password: pw, ...stats, xp: '80', secondarycurrency: '1500', survivalscore: '300', xpforclan: '0', ...extra })
+assert.equal(vars(await save({ password: passwordHash('nope'), xp: '9999' })).code, 'password_incorrect')
+assert.equal(vars(await save()).code, 'success')
+login = verified(await phpB.php('account6.php', { task: '1', usernameoremail: 'Alice', password: pw }))
+assert.deepEqual([login.xp, login.secondarycurrency], ['80', '1500'])
+assert.equal(vars(await phpB.php('account6.php', { task: '4', userid: String(aliceId), username: 'Alice', password: pw })).code, 'success')
+
+// updateroominfo.php (NetworkEngine.as) + getrooms.php (signed)
+const room = (task, address, extra = {}) => ({ taskstring: String(task), addressstring: address, basePasswordString: '77564898', ...extra })
+const create = { roomnamestring: "Bob's game", passwordstring: md5('secret' + 'blah'), maxplayersstring: '8', versionstring: '149', pvpon: '1', editon: '1', gamemode: 'Sandbox', latitude: '0', longitude: '0', country: 'AR', userid: '0' }
+await phpB.php('updateroominfo.php', room(0, 'roomB', create))
+await phpB.php('updateroominfo.php', room(0, 'roomB', create)) // Ruffle runs the double load twice
+await phpA.php('updateroominfo.php', room(0, 'roomA', { ...create, roomnamestring: 'A game!', passwordstring: '' }))
+await phpA.php('updateroominfo.php', room(0, 'roomX', { ...create, roomnamestring: 'gone soon' }))
+await phpA.php('updateroominfo.php', room(0, 'roomOld', { ...create, versionstring: '148' }))
+await phpA.php('updateroominfo.php', room(2, 'roomX'))
+await phpB.php('updateroominfo.php', room(3, 'roomB', { howmanyplayers: '3' }))
+await phpB.php('updateroominfo.php', room(5, 'roomB', { pvpon: '0', editon: '1', gamemode: 'CTF' }))
+await phpB.php('updateroominfo.php', room(1, 'roomB', { ping: '120' }))
+await phpA.php('updateroominfo.php', room(1, 'tutorial-never-registered', { ping: '5' }))
+let rooms = verified(await phpC.php('getrooms.php', { basePasswordString: '77564898', version: '149' }))
+assert.equal(rooms.cant, '2', 'one entry per address, deleted and other-version rooms hidden')
+const roomB = ['0', '1'].find((i) => rooms[`address${i}`] === 'roomB')
+assert.equal(rooms[`roomname${roomB}`], "Bob's game")
+assert.deepEqual([rooms[`players${roomB}`], rooms[`maxplayers${roomB}`], rooms[`pvp${roomB}`], rooms[`gamemode${roomB}`], rooms[`ping${roomB}`]], ['3', '8', '0', 'CTF', '120'])
+// Joining checks MD5(typed + "blah") against password<i> (§_-hn§/§_-Mf§.as:453-464).
+assert.equal(rooms[`password${roomB}`], md5('secretblah'))
+
+// maps3.php: upload, update, list, search, download, favourite
+reply = vars(await phpB.php('maps3.php', { task: '1', userid: String(aliceId), password: pw, mapname: 'My%20Map', description: 'A%20level', mapdata: 'abcd', thumbdata: '', authoridlist: String(aliceId), publicmap: '1', opensource: '0' }))
+assert.equal(reply.code, 'newmap_success')
+const mapId = reply.mapid
+assert.equal(vars(await phpC.php('maps3.php', { task: '1', userid: String(carolId), password: pw, mapname: 'x', mapdata: 'ff' })).code, 'login_failed')
+assert.equal(vars(await phpB.php('maps3.php', { task: '1', userid: String(aliceId), password: pw, mapid: mapId, mapname: 'My%20Map', mapdata: 'abcdef', authoridlist: String(aliceId), publicmap: '1' })).code, 'updatemap_success')
+const list = vars(await phpC.php('maps3.php', { task: '2', sorton: '0', startingfrom: '0', noresults: '20', searchstring: '', searchfield: '', searchtype: 'featured', userid: String(carolId) }))
+assert.equal(list.cant, '1')
+assert.deepEqual([list.mapid0, list.mapname0, list.authors0, list.thumbdata0], [mapId, 'My%20Map', 'Alice', ''])
+assert.equal(vars(await phpC.php('maps3.php', { task: '2', sorton: '0', searchstring: 'ali', searchfield: 'author', searchtype: 'all' })).cant, '1')
+assert.equal(vars(await phpC.php('maps3.php', { task: '2', sorton: '0', searchstring: 'zzz', searchfield: 'name', searchtype: 'all' })).cant, '0')
+const map = vars(await phpC.php('maps3.php', { task: '3', mapid: mapId }))
+assert.deepEqual([map.data, map.mapname, map.authors, map.authorids, map.publicmap], ['abcdef', 'My%20Map', 'Alice', String(aliceId), '1'])
+assert.equal(vars(await phpC.php('maps3.php', { task: '4', mapid: mapId, userid: String(carolId), password: pc })).code, 'success')
+assert.equal(vars(await phpC.php('maps3.php', { task: '2', sorton: '3', searchtype: 'featured' })).faves0, '1')
+assert.equal(vars(await phpC.php('maps3.php', { task: '2', sorton: '0', searchtype: 'favourites', userid: String(carolId) })).cant, '1')
+
+// clans.php
+const clan = (client, id, password, task, extra = {}) => client.php('clans.php', { task: String(task), userid: String(id), userpassword: password, ignorethis: '1', ...extra }).then(vars)
+assert.equal((await clan(phpC, carolId, pc, 1, { clanname: 'Rich', clantag: 'RCH', clanemblemdata: '' })).code, 'insufficient_funds', `a clan costs ${CLAN_COST} gold`)
+assert.equal((await clan(phpC, carolId, pw, 14)).code, 'login_failed')
+reply = await clan(phpB, aliceId, pw, 1, { clanname: 'Gunners', clantag: 'GUN', clanemblemdata: '0a0b' })
+assert.deepEqual([reply.code, reply.newsecondarybalance], ['success', '500'])
+assert.equal((await clan(phpB, aliceId, pw, 1, { clanname: 'Other', clantag: 'OTH' })).code, 'already_in_a_clan')
+let mine = await clan(phpB, aliceId, pw, 14)
+assert.deepEqual([mine.inclan, mine.clanname, mine.clantag, mine.clanourrank, mine.clanemblemdata, mine.topclancount], ['yes', 'Gunners', 'GUN', '2', '0a0b', '1'])
+const clanId = mine.clanid
+assert.equal((await clan(phpB, aliceId, pw, 3, { clanid: clanId, invitename: 'Nobody' })).code, 'user_not_found')
+assert.equal((await clan(phpB, aliceId, pw, 3, { clanid: clanId, invitename: 'carol' })).code, 'success')
+mine = await clan(phpC, carolId, pc, 14)
+assert.deepEqual([mine.inclan, mine.invcount, mine.inviteclanid0, mine.inviteclanname0], ['no', '1', clanId, 'Gunners'])
+assert.equal((await clan(phpC, carolId, pc, 4, { clanid: clanId })).code, 'success')
+assert.equal((await clan(phpC, carolId, pc, 5, { clanid: clanId, userleavingclanid: String(aliceId) })).code, 'insufficient_privileges', 'members cannot kick')
+assert.equal((await clan(phpB, aliceId, pw, 12, { clanid: clanId, useridbeingmodified: String(carolId), newrank: '1' })).code, 'success')
+const members = await clan(phpC, carolId, pc, 17, { clanid: clanId })
+assert.equal(members.membercount, '2')
+assert.deepEqual([members.membername0, members.memberrank0, members.membername1, members.memberrank1], ['Alice', '2', 'Carol', '1'])
+// Clan wall: a reply must come after its parent (§_-7V§/§_-97§.as:253-267).
+assert.equal((await clan(phpB, aliceId, pw, 19, { clanid: clanId, clanreplyid: '0', clanmessage: 'first' })).code, 'success')
+let wall = await clan(phpC, carolId, pc, 18, { clanid: clanId })
+await clan(phpC, carolId, pc, 19, { clanid: clanId, clanreplyid: wall.messageid0, clanmessage: 'a reply' })
+await clan(phpB, aliceId, pw, 19, { clanid: clanId, clanreplyid: '0', clanmessage: 'second' })
+wall = await clan(phpC, carolId, pc, 18, { clanid: clanId })
+assert.equal(wall.messagecount, '3')
+const seen = new Set(['0'])
+for (let i = 0; i < 3; i++) {
+  assert.ok(seen.has(wall[`messagereplyto${i}`]), 'parent listed before its reply')
+  seen.add(wall[`messageid${i}`])
+  assert.match(wall[`messagedatetime${i}`], /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/)
+}
+assert.match(wall.now, /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/)
+// Clan XP from account saves: level L needs ((L+1)*15)^2 (§_-7V§/§_-Ih§.as:96-99).
+await save({ xpforclan: '1000' })
+mine = await clan(phpB, aliceId, pw, 14)
+assert.deepEqual([mine.clanlevel, mine.clanxp], ['1', String(1000 - 225)])
+assert.equal((await clan(phpC, carolId, pc, 20, { topclansstartingfrom: '0', topclanscount: '9' })).topclanname0, 'Gunners')
+login = verified(await phpB.php('account6.php', { task: '1', usernameoremail: 'Alice', password: pw }))
+assert.deepEqual([login.clanname, login.clantag, login.clanid, login.clanemblem], ['Gunners', 'GUN', clanId, '0a0b'])
+
+// Weekly survival board (cant = entries + 1, ui/SurvivalScoreBox.as:88-106) and the player graph.
+assert.deepEqual(vars(await phpC.php('weeksurvivalscores.txt', {})), { username1: 'Alice', score1: '300', cant: '2' })
+assert.ok(Number(vars(await phpC.php('getplayercounthistory.php', {})).cant) >= 1)
+
+// The browser that registered/logged in keeps Alice; others don't.
+await sleep(300)
+const aliceVault = phpB.vaults.at(-1)
+assert.ok(aliceVault?.accounts.some((account) => account.name === 'Alice'), 'owner gets its vault exported')
+assert.ok(aliceVault.maps.some((entry) => String(entry.id) === mapId) && aliceVault.clans.some((entry) => String(entry.id) === clanId))
+assert.ok(!aliceVault.accounts.some((account) => account.name === 'Carol'))
+assert.ok(!phpC.vaults.at(-1)?.accounts.some((account) => account.name === 'Alice'))
+
+console.log('✔ gungame: accounts (signed), rooms, level vault, clans, boards, vaults')
+
 const host = await (await swf(A)).connect()
 const alice = await (await swf(B)).connect()
 const carol = await (await swf(C)).connect()
@@ -253,5 +437,26 @@ assert.equal(carol.count('peer-closed'), 1)
 stop(A)
 
 console.log('✔ gungame: RTMFP media/individual streams, refusal, leave & host loss')
+
+// -- migration: the backend host's page (A) died ------------------------------------------
+
+await sleep(300)
+assert.equal(B.session.isHost, true)
+assert.equal(verified(await phpB.php('account6.php', { task: '1', usernameoremail: 'Alice', password: pw })).code, 'login_success', 'accounts survive')
+rooms = verified(await phpC.php('getrooms.php', { version: '149' }))
+assert.deepEqual([rooms.cant, rooms.address0, rooms.players0], ['1', 'roomB', '3'], "the departed host's room is gone, the others keep their state")
+assert.equal(vars(await phpC.php('maps3.php', { task: '2', sorton: '0', searchtype: 'all' })).cant, '1', 'level vault survives')
+assert.equal((await clan(phpC, carolId, pc, 9, { clanid: clanId })).membercount, '2', 'clans survive')
+// A room host keeps heartbeating against the new backend.
+await phpB.php('updateroominfo.php', room(1, 'roomB', { ping: '90' }))
+assert.equal(verified(await phpC.php('getrooms.php', { version: '149' })).ping0, '90')
+
+// A split-brain winner without the state is healed by the browsers' vaults.
+const fresh = new GungameBackend()
+assert.equal(fresh.importVault(aliceVault), true)
+assert.equal(verified(fresh.handle('account6.php', { task: '1', usernameoremail: 'Alice', password: pw }, 'x').body).clanname, 'Gunners')
+assert.equal(fresh.importVault({ accounts: [{ ...aliceVault.accounts[0], pwhash: 'impostor', updated: 999 }] }), false, 'an account with another password is not overwritten')
+
+console.log('✔ gungame: backend migration & vault healing')
 
 for (const page of [B, C]) stop(page)

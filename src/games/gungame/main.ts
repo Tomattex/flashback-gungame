@@ -1,6 +1,7 @@
-import { RtmfpRouter, trysteroBridge, VirtualNetwork } from "../../flashnet/index.ts";
+import { createSession, RtmfpRouter, trysteroBridge, VirtualNetwork } from "../../flashnet/index.ts";
 import { joinRoom, selfId } from "@trystero-p2p/mqtt";
-import { RTMFP_ENDPOINT } from "./game.ts";
+import { BASE_PASSWORD, passwordHash, type Vault } from "./backend.ts";
+import { BACKEND_ENDPOINT, gungame, RTMFP_ENDPOINT } from "./game.ts";
 
 type RufflePlayerElement = HTMLElement & {
   load?: (config: object) => unknown;
@@ -21,6 +22,7 @@ declare global {
 const params = new URLSearchParams(location.search);
 const roomCode = params.get("room") ?? "lobby";
 const debug = params.has("debug");
+const VAULT_KEY = "gungame.vault.v1";
 /** Where the SWF lived; the archived gungame1q_secure.swf is byte-identical to ours. */
 const SWF_URL = "http://www.multiplayer.gg/gungame/Project_GunGame.swf";
 /**
@@ -42,11 +44,179 @@ const REMOTE_ASSETS = new Set([
   "/gungame/scripts/weeksurvivalscores.txt",
 ]);
 
+// -- local vault: accounts, levels and clans persist in this browser ---------------
+
+const emptyVault = (): Vault => ({ accounts: [], maps: [], clans: [] });
+
+const loadVault = (): Vault => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(VAULT_KEY) ?? "{}") as Partial<Vault>;
+    return {
+      accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
+      maps: Array.isArray(parsed.maps) ? parsed.maps : [],
+      clans: Array.isArray(parsed.clans) ? parsed.clans : [],
+    };
+  } catch {
+    return emptyVault();
+  }
+};
+
+/** Upsert by id; the host only ever sends records this browser owns. */
+const saveVault = (update: Partial<Vault>): void => {
+  const vault = loadVault();
+  const merge = <T extends { id: number }>(list: T[], incoming: T[] | undefined): T[] => {
+    const byId = new Map(list.map((record) => [record.id, record]));
+    for (const record of incoming ?? []) byId.set(record.id, record);
+    return [...byId.values()];
+  };
+  const next: Vault = {
+    accounts: merge(vault.accounts, update.accounts),
+    maps: merge(vault.maps, update.maps),
+    clans: merge(vault.clans, update.clans),
+  };
+  // A clan this browser's accounts left is no longer ours to keep.
+  const ownIds = new Set(next.accounts.map((account) => account.id));
+  next.clans = next.clans.filter((clan) => clan.members.some((member) => ownIds.has(member.userId)));
+  try {
+    localStorage.setItem(VAULT_KEY, JSON.stringify(next));
+  } catch (error) {
+    console.warn("[gungame] could not save vault:", error);
+  }
+};
+
+/**
+ * The page's line to the backend on the session host. Survives host
+ * migration (stateful session); requests made while reconnecting are queued.
+ */
+class BackendClient {
+  #ws: WebSocket | null = null;
+  #nextId = 1;
+  #pending = new Map<number, { resolve: (body: string) => void; payload: string }>();
+  #disposed = false;
+
+  constructor(private readonly proxyUrl: string) {
+    this.#connect();
+  }
+
+  request(script: string, params: Record<string, string>): Promise<string> {
+    return new Promise((resolve) => {
+      const id = this.#nextId++;
+      const payload = JSON.stringify({ t: "php", id, script, params });
+      this.#pending.set(id, { resolve, payload });
+      this.#send(payload);
+    });
+  }
+
+  /** Offer this browser's vault to the backend (again, e.g. after a host change). */
+  announce(): void {
+    this.#send(JSON.stringify({ t: "hello", vault: loadVault() }));
+  }
+
+  dispose(): void {
+    this.#disposed = true;
+    this.#ws?.close();
+  }
+
+  #connect(): void {
+    if (this.#disposed) return;
+    const ws = new WebSocket(this.proxyUrl);
+    ws.binaryType = "arraybuffer";
+    this.#ws = ws;
+    let buffer = "";
+    ws.onopen = () => {
+      this.announce();
+      for (const { payload } of this.#pending.values()) this.#send(payload);
+    };
+    ws.onmessage = (event) => {
+      buffer += new TextDecoder().decode(new Uint8Array(event.data as ArrayBuffer));
+      let end;
+      while ((end = buffer.indexOf("\0")) !== -1) {
+        const raw = buffer.slice(0, end);
+        buffer = buffer.slice(end + 1);
+        let message: { t: string; id?: number; body?: string; vault?: Partial<Vault> };
+        try {
+          message = JSON.parse(raw);
+        } catch {
+          continue;
+        }
+        if (message.t === "php" && message.id !== undefined) {
+          this.#pending.get(message.id)?.resolve(message.body ?? "");
+          this.#pending.delete(message.id);
+        } else if (message.t === "vault" && message.vault) {
+          saveVault(message.vault);
+        }
+      }
+    };
+    ws.onclose = () => {
+      if (this.#ws === ws) this.#ws = null;
+      if (!this.#disposed) setTimeout(() => this.#connect(), 1000);
+    };
+  }
+
+  #send(payload: string): void {
+    if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.send(new TextEncoder().encode(payload + "\0"));
+  }
+}
+
+// -- session ------------------------------------------------------------------------
+
 const net = new VirtualNetwork({ debug });
-// Game rooms are hosted by a player's SWF; everyone talks to it over RTMFP
-// direct NetStreams, which the patched SWF carries to this router.
-const bridge = trysteroBridge({ selfId, room: joinRoom({ appId: "flashback-gungame" }, roomCode) });
-const router = new RtmfpRouter({ net, bridge, endpoint: RTMFP_ENDPOINT, debug });
+const session = await createSession(gungame({ debug }), {
+  net,
+  bridge: trysteroBridge({ selfId, room: joinRoom({ appId: "flashback-gungame" }, roomCode) }),
+  settleMs: 4000,
+});
+const router = new RtmfpRouter({ net, bridge: session.bridge, endpoint: RTMFP_ENDPOINT, debug });
+const backendProxy = session.ruffleConfig().socketProxy.find(
+  (proxy) => `${proxy.host}:${proxy.port}` === BACKEND_ENDPOINT,
+);
+const backend = new BackendClient(backendProxy!.proxyUrl);
+
+/**
+ * Rooms this page hosts, as last registered (updateroominfo tasks 0, 3, 5).
+ * A new backend host normally restores them from the replicated state, but
+ * after a split-brain merge the winner never had them - so every host change
+ * re-registers them.
+ */
+const ownRooms = new Map<string, Array<Record<string, string>>>();
+
+session.on("host-changed", (hostId, isHost) => {
+  console.log("[gungame] backend host:", hostId, isHost ? "(us)" : "");
+  backend.announce();
+  for (const requests of ownRooms.values()) {
+    for (const request of requests) void backend.request("updateroominfo.php", request);
+  }
+});
+if (debug) {
+  console.log("[gungame] self:", session.selfId);
+  session.on("join", (peerId) => console.log("[gungame] peer joined:", peerId));
+  session.on("leave", (peerId) => console.log("[gungame] peer left:", peerId));
+}
+
+// -- HTTP: multiplayer.gg ---------------------------------------------------------------
+
+const formParams = (body: string, url: URL): Record<string, string> => {
+  const result: Record<string, string> = {};
+  for (const [key, value] of url.searchParams) result[key] = value;
+  for (const [key, value] of new URLSearchParams(body)) result[key] = value;
+  return result;
+};
+
+/**
+ * NetworkEngine's room requests do `loader = new URLLoader(request)` and
+ * later `loader.load(request)`. Flash cancels the constructor's load, so the
+ * server saw one request and the SWF got one COMPLETE (which starts the 25 s
+ * heartbeat interval). Ruffle runs both. An identical request right after its
+ * twin is that phantom first load: leave it pending forever.
+ */
+const recentRequests = new Map<string, number>();
+const isDuplicate = (key: string): boolean => {
+  const now = Date.now();
+  for (const [seen, at] of recentRequests) if (now - at > 2000) recentRequests.delete(seen);
+  if (recentRequests.has(key)) return true;
+  recentRequests.set(key, now);
+  return false;
+};
 
 const textResponse = (body: string) => ({ body, headers: { "Content-Type": "text/plain" } });
 
@@ -58,19 +228,83 @@ const local = async (path: string, url: URL, type: string): Promise<Response> =>
   return response;
 };
 
+/** Two-letter region of the browser's locale, for the room list / scoreboard flags. */
+const country = (navigator.languages ?? [navigator.language])
+  .map((tag) => tag.match(/-([A-Za-z]{2})\b/)?.[1]?.toUpperCase())
+  .find((code): code is string => !!code) ?? "";
+
+/** Scripts that the backend handles (the rest are answered right here). */
+const BACKEND_SCRIPTS = new Set([
+  "updateroominfo.php",
+  "getrooms.php",
+  "account6.php",
+  "maps3.php",
+  "clans.php",
+  "getplayercounthistory.php",
+  "sessionlog.php",
+]);
+
 const MIME: Record<string, string> = { mp3: "audio/mpeg", txt: "text/plain", swf: "application/x-shockwave-flash" };
 
 net.listenHttp(
   (url) => /(^|\.)multiplayer\.gg$/.test(url.hostname),
-  async (_request, url) => {
+  async (request, url) => {
     if (url.href === SWF_URL) return local("Project_GunGame.swf", url, MIME.swf!);
+    // Many call sites re-request immediately and forever on any I/O error
+    // (reference/gungame/http-protocol.md, section 16): never answer with one.
+    if (url.pathname === "/gungame/scripts/weeksurvivalscores.txt") {
+      const live = await backend.request("weeksurvivalscores.txt", {});
+      // Nobody scored this week: show the last archived board.
+      return live ? textResponse(live) : local(`remote${url.pathname}`, url, MIME.txt!);
+    }
     if (REMOTE_ASSETS.has(url.pathname)) return local(`remote${url.pathname}`, url, MIME[url.pathname.split(".").pop()!]!);
-    // Many call sites re-request immediately and forever on any I/O error,
-    // so the scripts never get one. The backend itself comes later; until
-    // then fetchlocationcache.php (requested at startup) gets a neutral answer.
-    if (url.pathname === "/gungame/scripts/fetchlocationcache.php") return textResponse("latitude=0&longitude=0&country=");
-    if (debug) console.log("[gungame] not emulated yet", url.pathname);
-    return textResponse("result=ok");
+    const script = url.pathname.match(/^\/gungame\/scripts\/([^/]+)$/)?.[1];
+    if (script === "fetchlocationcache.php") {
+      // Geo-IP of the player (§_-eG§.as:766-797). No lookup service: the
+      // browser's locale gives the flag, distances show 0 km.
+      return textResponse(`latitude=0&longitude=0&country=${country}`);
+    }
+    if (!script) {
+      // A file we don't have - ominous_piano_atmosphere80a.mp3 (never archived,
+      // see tools/gungame/assets-manifest.json). Like on the dead server, the
+      // Sound fails and that music stays silent; drop the file into
+      // public/games/gungame/remote/gungame/ and REMOTE_ASSETS to restore it.
+      if (debug) console.log("[gungame] missing file", url.pathname);
+      return { status: 404, body: "" };
+    }
+    if (!BACKEND_SCRIPTS.has(script)) {
+      // metrics.php (Newgrounds only, §_-O§.as:43-50) and anything unknown.
+      if (debug) console.log("[gungame] answered locally", url.pathname);
+      return textResponse("result=ok");
+    }
+    const body = request.method === "POST" ? await request.text() : "";
+    if (script === "updateroominfo.php" && isDuplicate(`${url.href} ${body}`)) return new Promise<never>(() => {});
+    const form = formParams(body, url);
+    // The backend runs in another player's browser: it only ever sees password hashes.
+    for (const key of ["password", "userpassword"]) if (form[key]) form[key] = passwordHash(form[key]!);
+    if (script === "updateroominfo.php" && form.basePasswordString === BASE_PASSWORD) rememberRoom(form);
+    return textResponse(await backend.request(script, form));
+  },
+);
+
+function rememberRoom(form: Record<string, string>): void {
+  const address = form.addressstring ?? "";
+  const task = form.taskstring;
+  if (task === "0") ownRooms.set(address, [form]);
+  else if (task === "2") ownRooms.delete(address);
+  else if ((task === "3" || task === "5") && ownRooms.has(address)) {
+    const requests = ownRooms.get(address)!.filter((request) => request.taskstring !== task);
+    ownRooms.set(address, [...requests, form]);
+  }
+}
+
+// Everything else off-site (YouTube, Google Analytics, policy files) is gone -
+// answer locally instead of leaking requests.
+net.listenHttp(
+  (url) => url.origin !== location.origin && /^https?:$/.test(url.protocol),
+  (_request, url) => {
+    if (debug) console.log("[gungame] blocked", url.href);
+    return { status: 404, body: "" };
   },
 );
 
@@ -93,11 +327,12 @@ document.getElementById("player-slot")!.appendChild(player);
   scale: "showAll",
   forceScale: true,
   logLevel: debug ? "info" : "error",
-  ...net.ruffleConfig(),
+  ...session.ruffleConfig(),
 });
 
 window.addEventListener("beforeunload", () => {
+  backend.dispose();
   router.dispose();
-  bridge.close();
+  session.leave();
   net.dispose();
 });
