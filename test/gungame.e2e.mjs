@@ -80,6 +80,7 @@ async function openPlayer(name) {
     if (message.type() === 'error' || /%cERROR%c/.test(text)) error(text)
   })
   page.on('pageerror', (exception) => error(`pageerror: ${exception.message}`))
+  page.on('requestfailed', (request) => player.logs.push(`[requestfailed] ${request.url()} ${request.failure()?.errorText ?? ''}`))
   await page.goto(gameUrl)
   await waitForLog(player, /Loaded SWF version/, 60_000)
   // Requested right after the login box is up (§_-eG§.as:235).
@@ -274,6 +275,12 @@ try {
   for (const player of players) {
     await player.page.screenshot({ path: join(root, `e2e-${player.name}.png`) }).catch(() => {})
     console.log(`--- last log lines of ${player.name} ---\n${player.logs.slice(-40).join('\n')}`)
+    console.log(`--- errors of ${player.name} ---\n${player.errors.slice(-20).join('\n')}`)
+    const state = await player.page.evaluate(() => ({
+      RufflePlayer: typeof window.RufflePlayer,
+      players: document.querySelectorAll('ruffle-player, ruffle-object, ruffle-embed').length,
+    })).catch((error) => error.message)
+    console.log(`--- page state of ${player.name}: ${JSON.stringify(state)}`)
   }
   console.error(error)
   process.exitCode = 1
