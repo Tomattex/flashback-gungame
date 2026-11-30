@@ -387,9 +387,16 @@ document.getElementById("player-slot")!.appendChild(player);
   unmuteOverlay: "hidden",
   splashScreen: false,
   maxExecutionDuration: 30,
+  // The live site embedded the game at exactly 850x600, so the NO_SCALE +
+  // TOP_LEFT it sets on startup (GunGameMain.as:210) changed nothing there.
+  // Here it would pin the scaled stage to the top-left corner and turn
+  // Ruffle's letterbox off, showing StartupOverlayClip's gray frame and the
+  // off-stage junk past it: keep the stage centered and letterboxed.
   letterbox: "on",
   scale: "showAll",
   forceScale: true,
+  salign: "",
+  forceAlign: true,
   logLevel: debug ? "info" : "error",
   ...(lite ? { quality: "low" } : {}),
   ...session.ruffleConfig(),
