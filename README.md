@@ -21,6 +21,7 @@ deep links work: `games/stickarena-dimensions/?room=friday-night`.
 | Blast Rage Online | 2-12 | Accounts, rooms, three game modes, encrypted gameplay relay |
 | Stick Arena: Dimensions | 2-6 | Accounts, shop, cred tickets, vote-kicks - accounts persist in your browser (localStorage) |
 | Tiny Tanks | 2-8 | Player-hosted rooms over emulated RTMFP, accounts, shop, level vault - accounts persist in your browser |
+| Project Gungame | 2-99 | Player-hosted rooms over emulated RTMFP, guests and accounts, level editor and vault, clans ([details](src/games/gungame/README.md)) |
 | BomberPengu | 2 | Head-to-head bomberman duels |
 | Minigolf: Tropical Island | 2-4 | 18 holes, lobby chat, rematches |
 
@@ -36,7 +37,7 @@ src/gallery/             Gallery UI + game registry
 public/games/<id>/       Game assets (SWFs, maps, configs)
 tools/<id>/              SWF patch tooling, for games that need one
 test/                    Protocol + migration integration tests (Node)
-reference/               Reverse-engineering material (decompiled dumps)
+reference/               Reverse-engineering material (readable decompiles, protocol notes)
 .github/workflows/       GitHub Pages deployment
 ```
 
@@ -57,7 +58,10 @@ Useful query params on game pages: `?room=<code>` (private room),
 Pushing to `main`/`master` builds and deploys to GitHub Pages via
 `.github/workflows/deploy.yml` (enable Pages with source "GitHub Actions" in
 the repository settings once). The base path is derived from the repository
-name automatically.
+name automatically; with a custom (sub)domain (`public/CNAME`) or the
+repository variable `BASE_PATH` the site is built for `/` instead - see
+[src/games/gungame/README.md](src/games/gungame/README.md#deploying-on-a-subdomain-https)
+for DNS, HTTPS and TURN.
 
 ## Adding a game
 
@@ -69,13 +73,17 @@ name automatically.
    (`public/games/<id>/`), a registry entry (`src/gallery/games.ts`), a Vite
    input (`vite.config.ts`) and an integration test (`test/<id>.test.mjs`).
 
-Some games use Flash features Ruffle doesn't have. Tiny Tanks networks over
-Adobe Cirrus (RTMFP peer-to-peer NetStreams), so `tools/tiny-tanks/` patches
-its SWF: a small AS3 shim replaces `flash.net.NetConnection`/`NetStream` and
-talks to a per-page router (`src/games/tiny-tanks/rtmfp.ts`) that carries the
-streams over the bridge. Rebuild with
-`FFDEC_HOME=/path/to/ffdec tools/tiny-tanks/build.sh` (needs Java, Node and an
-FFDec distribution with its `flashlib/`).
+Some games use Flash features Ruffle doesn't have. Tiny Tanks and Project
+Gungame network over RTMFP peer-to-peer NetStreams, so `tools/tiny-tanks/` and
+`tools/gungame/` patch their SWFs: a small AS3 shim replaces
+`flash.net.NetConnection`/`NetStream` and talks to a per-page router
+(`src/flashnet/rtmfp.ts`) that carries the streams over the bridge. Rebuild
+with `FFDEC_HOME=/path/to/ffdec tools/<id>/build.sh` (needs Java, Node and an
+FFDec distribution).
+
+`npm test` runs the Node tests; `npm run test:e2e` (after `npm run build`)
+drives Project Gungame in headless Chromium and is meant for CI
+(`.github/workflows/tests.yml`).
 
 All games belong to their original creators. Flashback exists so they can
 still be played.

@@ -165,10 +165,23 @@ class BackendClient {
 
 // -- session ------------------------------------------------------------------------
 
+/**
+ * Optional TURN relay for players whose NAT blocks direct WebRTC (set at
+ * build time: VITE_TURN_URLS=turns:turn.example.com:443,...,
+ * VITE_TURN_USERNAME, VITE_TURN_CREDENTIAL - see src/games/gungame/README.md).
+ */
+const turnUrls = String(import.meta.env.VITE_TURN_URLS ?? "")
+  .split(",")
+  .map((url) => url.trim())
+  .filter(Boolean);
+const turnConfig = turnUrls.length
+  ? [{ urls: turnUrls, username: import.meta.env.VITE_TURN_USERNAME, credential: import.meta.env.VITE_TURN_CREDENTIAL }]
+  : undefined;
+
 const net = new VirtualNetwork({ debug });
 const session = await createSession(gungame({ debug }), {
   net,
-  bridge: trysteroBridge({ selfId, room: joinRoom({ appId: "flashback-gungame" }, roomCode) }),
+  bridge: trysteroBridge({ selfId, room: joinRoom({ appId: "flashback-gungame", ...(turnConfig ? { turnConfig } : {}) }, roomCode) }),
   settleMs: 4000,
 });
 const traffic = createTraffic();

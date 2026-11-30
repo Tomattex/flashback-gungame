@@ -31,10 +31,19 @@ jobs:
       #  run: npm test
 
       - name: Build
+        env:
+          # Repository variables (Settings > Secrets and variables > Actions).
+          BASE_PATH_OVERRIDE: ${{ vars.BASE_PATH }}
+          VITE_TURN_URLS: ${{ vars.TURN_URLS }}
+          VITE_TURN_USERNAME: ${{ vars.TURN_USERNAME }}
+          VITE_TURN_CREDENTIAL: ${{ secrets.TURN_CREDENTIAL }}
         run: |
-          # Project sites are served under /<repo>/, user/org sites (<user>.github.io) at /.
+          # A custom (sub)domain (public/CNAME) and user/org sites
+          # (<user>.github.io) are served at /, project sites under /<repo>/.
           REPO_NAME="${GITHUB_REPOSITORY#*/}"
-          if [[ "$REPO_NAME" == *.github.io ]]; then
+          if [[ -n "$BASE_PATH_OVERRIDE" ]]; then
+            export BASE_PATH="$BASE_PATH_OVERRIDE"
+          elif [[ -f public/CNAME || "$REPO_NAME" == *.github.io ]]; then
             export BASE_PATH="/"
           else
             export BASE_PATH="/${REPO_NAME}/"
