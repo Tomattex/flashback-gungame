@@ -13,7 +13,8 @@
  * Progress is observed through the page's `?debug` output: flashnet's
  * request log, the RTMFP router log, the backend log on the session host
  * and `window.gungameTraffic` (NetStream messages by handler name).
- * Pages run with `?lite` (canvas renderer, low quality).
+ * Pages run with `?lite` (low quality) on SwiftShader WebGL: the canvas renderer lacks
+ * BitmapData.draw, which the game needs at startup.
  *
  * Env: E2E_URL (default: serve dist/ with `vite preview`), E2E_SOAK_MS
  * (default 300000 = 5 minutes), E2E_HEADED=1 to watch.
@@ -53,7 +54,8 @@ const gameUrl = new URL(`games/gungame/?lite&debug&room=${room}`, baseUrl).href
 
 const browser = await chromium.launch({
   headless: !process.env.E2E_HEADED,
-  args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'],
+  // Headless Chromium only falls back to software WebGL with --enable-unsafe-swiftshader.
+  args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio', '--enable-unsafe-swiftshader'],
 })
 
 // -- helpers ------------------------------------------------------------------------

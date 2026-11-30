@@ -25,7 +25,10 @@ declare global {
 const params = new URLSearchParams(location.search);
 const roomCode = params.get("room") ?? "lobby";
 const debug = params.has("debug");
-/** Lighter rendering for slow machines and automated tests: 2D canvas instead of WebGL, low quality. */
+/**
+ * Lighter rendering for slow machines and automated tests: low quality. Not the
+ * canvas renderer: it lacks BitmapData.draw, which the game needs on addedToStage.
+ */
 const lite = params.has("lite");
 const VAULT_KEY = "gungame.vault.v1";
 /** Where the SWF lived; the archived gungame1q_secure.swf is byte-identical to ours. */
@@ -388,7 +391,7 @@ document.getElementById("player-slot")!.appendChild(player);
   scale: "showAll",
   forceScale: true,
   logLevel: debug ? "info" : "error",
-  ...(lite ? { preferredRenderer: "canvas", quality: "low" } : {}),
+  ...(lite ? { quality: "low" } : {}),
   ...session.ruffleConfig(),
 });
 

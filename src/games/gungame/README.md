@@ -50,7 +50,7 @@ npm run build               # static site in dist/ (base "/" unless BASE_PATH is
 
 Page parameters: `?room=<code>` (private session), `&debug` (request,
 router and backend logs; `window.gungameTraffic` message counters),
-`&lite` (Ruffle canvas renderer and low quality, for slow machines).
+`&lite` (Ruffle low quality, for slow machines; the canvas renderer cannot run the game, it lacks `BitmapData.draw`).
 
 Rebuilding the patched SWF and the YouTube stand-in (only needed after
 changing `tools/gungame/shim/` or `youtube-stub/`; the build is
