@@ -1,0 +1,16 @@
+// Readable reference copy - original obfuscated name: ColumnStretch_cursor
+package
+{
+   import flash.display.MovieClip;
+   
+   [Embed(source="/_assets/assets.swf", symbol="symbol1129")]
+   public dynamic class ColumnStretch_cursor extends MovieClip
+   {
+      
+      public function ColumnStretch_cursor()
+      {
+         super();
+      }
+   }
+}
+
