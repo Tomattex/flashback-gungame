@@ -69,7 +69,9 @@ async function waitFor(what, predicate, timeout = 20_000, interval = 250) {
 }
 
 async function openPlayer(name) {
-  const context = await browser.newContext({ viewport: { width: 850, height: 600 } })
+  // An explicit locale: on CI runners navigator.language is not a valid tag, and Ruffle's
+  // player constructor (new Intl.Locale(navigator.language)) throws, leaving no load().
+  const context = await browser.newContext({ viewport: { width: 850, height: 600 }, locale: 'en-US' })
   const page = await context.newPage()
   const player = { name, context, page, logs: [], errors: [] }
   players.push(player) // before any wait, so a failed load still gets its screenshot and logs
