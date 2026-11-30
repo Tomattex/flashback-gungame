@@ -258,7 +258,7 @@ const dec = (b) => new TextDecoder().decode(b)
     bridge.send('p2', enc('yo'))
     bridge.broadcast(enc('all'))
     assert.deepEqual(got, [['p2', 'hi']])
-    assert.deepEqual(sent, [['yo', 'p2'], ['all', undefined]])
+    assert.deepEqual(sent, [['yo', 'p2'], ['all', 'p2']])
   }
 
   // New API (>= 0.22): MessageAction object, assignable callbacks, {target} options.
@@ -276,8 +276,36 @@ const dec = (b) => new TextDecoder().decode(b)
     bridge.broadcast(enc('all'))
     room.onPeerLeave('p9')
     assert.deepEqual(got, [['p9', 'hi']])
-    assert.deepEqual(sent, [['yo', { target: 'p9' }], ['all', undefined]])
+    assert.deepEqual(sent, [['yo', { target: 'p9' }], ['all', { target: 'p9' }]])
     assert.equal(bridge.peers.size, 0)
+  }
+
+  // Async sends (Trystero >= 0.22) stay in order per peer: a large message is
+  // offered and only sent once accepted, and must not be overtaken by a small one.
+  {
+    const sent = []
+    const action = {
+      send: (data, opts) => {
+        const text = dec(data)
+        if (text === 'fail') return Promise.reject(new Error('peer disconnected'))
+        if (text === 'big') return new Promise((resolve) => setTimeout(() => resolve(sent.push([text, opts.target])), 30))
+        sent.push([text, opts.target])
+        return Promise.resolve()
+      },
+    }
+    const room = { makeAction: () => action, leave: () => {}, getPeers: () => ['a', 'b'] }
+    const bridge = trysteroBridge({ room, selfId: 'me' })
+    bridge.send('a', enc('big'))
+    bridge.send('a', enc('closed'))
+    bridge.send('b', enc('other peer'))
+    bridge.broadcast(enc('all'))
+    bridge.send('a', enc('fail'))
+    bridge.send('a', enc('after fail'))
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    const of = (peer) => sent.filter(([, target]) => target === peer).map(([text]) => text)
+    assert.deepEqual(of('a'), ['big', 'closed', 'all', 'after fail'], 'peer a: in send order, a failed send does not block')
+    assert.deepEqual(of('b'), ['other peer', 'all'], 'peer b is not held up by peer a')
+    assert.ok(sent.findIndex(([t]) => t === 'other peer') < sent.findIndex(([t]) => t === 'big'))
   }
   console.log('\u2714 trystero adapter (tuple & MessageAction APIs)')
 }

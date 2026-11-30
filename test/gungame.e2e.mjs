@@ -153,7 +153,10 @@ async function joinFirstRoom(player, hostPeerId) {
   await waitForLog(player, new RegExp(`\\[rtmfp\\] play [0-9a-f]{64} -> ${escaped} media`), 20_000, since)
   // NetworkEngine's handshake: the client plays "individual<own id>" after recvPrivateStreamID.
   await waitForLog(player, new RegExp(`\\[rtmfp\\] play [0-9a-f]{64} -> ${escaped} individual[0-9a-f]{64}`), 30_000, since)
-  await waitForTraffic(player, 'connectedToHost', (t) => t.received.connectedToHost, 30_000)
+  // The host sends connectedToHost twice (GameSession.as:451-452): on the broadcast stream
+  // without the level, and on the individual stream with it, closing that stream right after.
+  // Only the copy with the level gets the client past "Receiving game data...".
+  await waitForTraffic(player, 'connectedToHost, both copies', (t) => Number(t.received.connectedToHost >= 2), 30_000)
 }
 
 async function chat(player, text) {

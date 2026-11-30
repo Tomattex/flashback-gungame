@@ -47,6 +47,8 @@ class TrysteroBridge extends BaseBridge {
   #room: TrysteroRoomLike
   #send: (data: Uint8Array, target?: string) => unknown
   #leaveOnClose: boolean
+  /** Per peer: the last send still in flight (see send()). */
+  #pending = new Map<string, Promise<void>>()
 
   constructor({ room, selfId, action = 'fnet', leaveOnClose = true }: TrysteroBridgeOptions) {
     super(selfId)
@@ -93,20 +95,35 @@ class TrysteroBridge extends BaseBridge {
     }
   }
 
+  /**
+   * Keeps each peer's messages in order. Trystero >= 0.22 offers a message over
+   * ~16 KB first and sends its chunks only once the peer accepts, so a smaller
+   * message sent meanwhile would overtake it (e.g. a level, then the close of
+   * its stream). Each send waits for the previous one to that peer to settle.
+   * broadcast() is BaseBridge's per-peer loop, so it queues the same way.
+   */
   send(peerId: string, data: Uint8Array): void {
     if (this.closed || !this.peers.has(peerId)) return
-    this.#send(data, peerId)
-  }
-
-  override broadcast(data: Uint8Array): void {
-    if (this.closed || this.peers.size === 0) return
-    this.#send(data) // no target = all peers, one call
+    const previous = this.#pending.get(peerId)
+    const result = previous
+      ? previous.then(() => (this.closed || !this.peers.has(peerId) ? undefined : this.#send(data, peerId)))
+      : this.#send(data, peerId)
+    if (!isPromiseLike(result)) return // Trystero <= 0.21: fire and forget
+    const settled: Promise<void> = Promise.resolve(result).then(noop, noop).then(() => {
+      if (this.#pending.get(peerId) === settled) this.#pending.delete(peerId)
+    })
+    this.#pending.set(peerId, settled)
   }
 
   protected onClose(): void {
     if (this.#leaveOnClose) this.#room.leave()
   }
 }
+
+const noop = (): void => {}
+
+const isPromiseLike = (value: unknown): value is PromiseLike<unknown> =>
+  typeof (value as PromiseLike<unknown> | null)?.then === 'function'
 
 /** Register a peer callback on either API generation (method call vs assignment). */
 function hookPeerEvent(room: TrysteroRoomLike, name: 'onPeerJoin' | 'onPeerLeave', callback: (peerId: string) => void): void {
