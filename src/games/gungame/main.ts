@@ -1,4 +1,6 @@
-import { VirtualNetwork } from "../../flashnet/index.ts";
+import { RtmfpRouter, trysteroBridge, VirtualNetwork } from "../../flashnet/index.ts";
+import { joinRoom, selfId } from "@trystero-p2p/mqtt";
+import { RTMFP_ENDPOINT } from "./game.ts";
 
 type RufflePlayerElement = HTMLElement & {
   load?: (config: object) => unknown;
@@ -17,6 +19,7 @@ declare global {
 }
 
 const params = new URLSearchParams(location.search);
+const roomCode = params.get("room") ?? "lobby";
 const debug = params.has("debug");
 /** Where the SWF lived; the archived gungame1q_secure.swf is byte-identical to ours. */
 const SWF_URL = "http://www.multiplayer.gg/gungame/Project_GunGame.swf";
@@ -40,6 +43,10 @@ const REMOTE_ASSETS = new Set([
 ]);
 
 const net = new VirtualNetwork({ debug });
+// Game rooms are hosted by a player's SWF; everyone talks to it over RTMFP
+// direct NetStreams, which the patched SWF carries to this router.
+const bridge = trysteroBridge({ selfId, room: joinRoom({ appId: "flashback-gungame" }, roomCode) });
+const router = new RtmfpRouter({ net, bridge, endpoint: RTMFP_ENDPOINT, debug });
 
 const textResponse = (body: string) => ({ body, headers: { "Content-Type": "text/plain" } });
 
@@ -89,4 +96,8 @@ document.getElementById("player-slot")!.appendChild(player);
   ...net.ruffleConfig(),
 });
 
-window.addEventListener("beforeunload", () => net.dispose());
+window.addEventListener("beforeunload", () => {
+  router.dispose();
+  bridge.close();
+  net.dispose();
+});

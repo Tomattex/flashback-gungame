@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-transform-types test/lib.test.mjs && node --experimental-transform-types test/bomberpengu.test.mjs && node --experimental-transform-types test/minigolf-tropical-island.test.mjs && node --experimental-transform-types test/stickarena-dimensions.test.mjs && node --experimental-transform-types test/stickarena-http.test.mjs && node --experimental-transform-types test/blast-rage-online.test.mjs && node --experimental-transform-types test/tiny-tanks.test.mjs"
+    "test": "node --experimental-transform-types test/lib.test.mjs && node --experimental-transform-types test/bomberpengu.test.mjs && node --experimental-transform-types test/minigolf-tropical-island.test.mjs && node --experimental-transform-types test/stickarena-dimensions.test.mjs && node --experimental-transform-types test/stickarena-http.test.mjs && node --experimental-transform-types test/blast-rage-online.test.mjs && node --experimental-transform-types test/tiny-tanks.test.mjs && node --experimental-transform-types test/gungame.test.mjs"
   },
   "dependencies": {
     "@ruffle-rs/ruffle": "0.7.0-nightly.2026.10.7",

@@ -48,3 +48,7 @@ export type {
 // Utilities
 export { Emitter } from './events.ts'
 export type { Unsubscribe } from './events.ts'
+
+// Optional: RTMFP (NetConnection/NetStream direct connections) for SWFs patched with an flashnet.rtmfp shim
+export { RtmfpRouter, RTMFP_ENDPOINT, makePeerId, peerIdOwner } from './rtmfp.ts'
+export type { RtmfpRouterOptions } from './rtmfp.ts'
