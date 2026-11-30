@@ -22,6 +22,8 @@ declare global {
 const params = new URLSearchParams(location.search);
 const roomCode = params.get("room") ?? "lobby";
 const debug = params.has("debug");
+/** Lighter rendering for slow machines and automated tests: 2D canvas instead of WebGL, low quality. */
+const lite = params.has("lite");
 const VAULT_KEY = "gungame.vault.v1";
 /** Where the SWF lived; the archived gungame1q_secure.swf is byte-identical to ours. */
 const SWF_URL = "http://www.multiplayer.gg/gungame/Project_GunGame.swf";
@@ -218,14 +220,23 @@ const isDuplicate = (key: string): boolean => {
   return false;
 };
 
-const textResponse = (body: string) => ({ body, headers: { "Content-Type": "text/plain" } });
+/**
+ * Answer an intercepted request. Ruffle names what a Loader/Sound loaded
+ * after Response.url (loaderInfo.url), and a Response made in the page has
+ * none ("Failed to parse loader URL ... relative URL without a base"), so it
+ * gets the URL the SWF asked for.
+ */
+const reply = (url: URL, body: BodyInit | null, type: string, status = 200): Response => {
+  const response = new Response(body, { status, headers: { "Content-Type": type } });
+  Object.defineProperty(response, "url", { value: url.href });
+  return response;
+};
+
+const textResponse = (url: URL, body: string) => reply(url, body, "text/plain");
 
 const local = async (path: string, url: URL, type: string): Promise<Response> => {
   const file = await fetch(new URL(`${import.meta.env.BASE_URL}games/gungame/${path}`, location.origin));
-  const response = new Response(await file.arrayBuffer(), { status: file.status, headers: { "Content-Type": type } });
-  // Ruffle uses Response.url for loaderInfo.url.
-  Object.defineProperty(response, "url", { value: url.href });
-  return response;
+  return reply(url, await file.arrayBuffer(), type, file.status);
 };
 
 /** Two-letter region of the browser's locale, for the room list / scoreboard flags. */
@@ -255,14 +266,14 @@ net.listenHttp(
     if (url.pathname === "/gungame/scripts/weeksurvivalscores.txt") {
       const live = await backend.request("weeksurvivalscores.txt", {});
       // Nobody scored this week: show the last archived board.
-      return live ? textResponse(live) : local(`remote${url.pathname}`, url, MIME.txt!);
+      return live ? textResponse(url, live) : local(`remote${url.pathname}`, url, MIME.txt!);
     }
     if (REMOTE_ASSETS.has(url.pathname)) return local(`remote${url.pathname}`, url, MIME[url.pathname.split(".").pop()!]!);
     const script = url.pathname.match(/^\/gungame\/scripts\/([^/]+)$/)?.[1];
     if (script === "fetchlocationcache.php") {
       // Geo-IP of the player (§_-eG§.as:766-797). No lookup service: the
       // browser's locale gives the flag, distances show 0 km.
-      return textResponse(`latitude=0&longitude=0&country=${country}`);
+      return textResponse(url, `latitude=0&longitude=0&country=${country}`);
     }
     if (!script) {
       // A file we don't have - ominous_piano_atmosphere80a.mp3 (never archived,
@@ -270,12 +281,12 @@ net.listenHttp(
       // Sound fails and that music stays silent; drop the file into
       // public/games/gungame/remote/gungame/ and REMOTE_ASSETS to restore it.
       if (debug) console.log("[gungame] missing file", url.pathname);
-      return { status: 404, body: "" };
+      return reply(url, null, "text/plain", 404);
     }
     if (!BACKEND_SCRIPTS.has(script)) {
       // metrics.php (Newgrounds only, §_-O§.as:43-50) and anything unknown.
       if (debug) console.log("[gungame] answered locally", url.pathname);
-      return textResponse("result=ok");
+      return textResponse(url, "result=ok");
     }
     const body = request.method === "POST" ? await request.text() : "";
     if (script === "updateroominfo.php" && isDuplicate(`${url.href} ${body}`)) return new Promise<never>(() => {});
@@ -283,7 +294,7 @@ net.listenHttp(
     // The backend runs in another player's browser: it only ever sees password hashes.
     for (const key of ["password", "userpassword"]) if (form[key]) form[key] = passwordHash(form[key]!);
     if (script === "updateroominfo.php" && form.basePasswordString === BASE_PASSWORD) rememberRoom(form);
-    return textResponse(await backend.request(script, form));
+    return textResponse(url, await backend.request(script, form));
   },
 );
 
@@ -298,13 +309,38 @@ function rememberRoom(form: Record<string, string>): void {
   }
 }
 
-// Everything else off-site (YouTube, Google Analytics, policy files) is gone -
-// answer locally instead of leaking requests.
+// YouTube Data API (jukebox titles, §_-Uj§/§_-I9§). The host relays a chat
+// line with a YouTube link only once the title arrived (§_-Uj§.§_-Kg§), so
+// answer with a neutral title instead of letting the message vanish.
+net.listenHttp(
+  (url) => url.hostname === "www.googleapis.com" && url.pathname.startsWith("/youtube/"),
+  (_request, url) => reply(url, JSON.stringify({ items: [{ snippet: { title: "YouTube (offline)" } }] }), "application/json"),
+);
+
+// YouTube's AS3 API player (apiplayer?version=3) was retired; the jukebox
+// (§_-I9§) calls it without null checks. Serve the offline stand-in built by
+// tools/gungame/build.sh (youtube-stub/): it is "ready" and every video ends
+// at once, so the background music comes back.
+net.listenHttp(
+  (url) => url.hostname === "www.youtube.com" && url.pathname === "/apiplayer",
+  (_request, url) => local("youtube-offline.swf", url, MIME.swf!),
+);
+
+// Google Analytics (AS3 mode, UA-47882935-3, §_-O§.as:30): its GIF beacons get
+// a blank 1x1 GIF, so nothing leaves the page and nothing errors.
+const BLANK_GIF = Uint8Array.from(atob("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"), (c) => c.charCodeAt(0));
+net.listenHttp(
+  (url) => /(^|\.)google-analytics\.com$/.test(url.hostname),
+  (_request, url) => reply(url, BLANK_GIF, "image/gif"),
+);
+
+// Everything else off-site (policy files, ...) is gone - answer locally
+// instead of leaking requests.
 net.listenHttp(
   (url) => url.origin !== location.origin && /^https?:$/.test(url.protocol),
   (_request, url) => {
     if (debug) console.log("[gungame] blocked", url.href);
-    return { status: 404, body: "" };
+    return reply(url, null, "text/plain", 404);
   },
 );
 
@@ -318,7 +354,8 @@ document.getElementById("player-slot")!.appendChild(player);
   parameters: { customLoaderInfo: CUSTOM_LOADER_INFO },
   upgradeToHttps: false,
   allowNetworking: "all",
-  allowScriptAccess: true,
+  // The game itself never uses ExternalInterface; only the GA library would.
+  allowScriptAccess: false,
   autoplay: "on",
   unmuteOverlay: "hidden",
   splashScreen: false,
@@ -327,6 +364,7 @@ document.getElementById("player-slot")!.appendChild(player);
   scale: "showAll",
   forceScale: true,
   logLevel: debug ? "info" : "error",
+  ...(lite ? { preferredRenderer: "canvas", quality: "low" } : {}),
   ...session.ruffleConfig(),
 });
 

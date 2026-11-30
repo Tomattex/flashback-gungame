@@ -4,6 +4,8 @@
 #  2. injects it and retargets flash.net::NetConnection/NetStream to it.
 # Nothing else in the SWF changes. The compiler driver and the patcher are
 # the generic ones from tools/tiny-tanks/.
+# Also builds public/games/gungame/youtube-offline.swf, the stand-in served
+# for YouTube's retired AS3 player (youtube-stub/).
 #
 # Needs: java + javac, node, and an FFDec (JPEXS) distribution directory that
 # contains ffdec.jar and lib/ffdec_lib.jar (the official zip has both).
@@ -15,6 +17,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 original="${1:-$root/dumps/gungame/Project_GunGame.original.swf}"
 output="$root/public/games/gungame/Project_GunGame.swf"
+stub="$root/public/games/gungame/youtube-offline.swf"
 : "${FFDEC_HOME:?set FFDEC_HOME to an FFDec distribution directory (with ffdec.jar, lib/)}"
 
 # Java on Windows (Git Bash/MSYS) wants native paths and ';' separators.
@@ -37,3 +40,8 @@ mkdir -p "$(dirname "$output")"
 node "$root/tools/tiny-tanks/patch-swf.mjs" "$original" "$work/shim.abc" "$output"
 [[ -s "$output" ]] || { echo "patch-swf.mjs did not write $output" >&2; exit 1; }
 echo "wrote $output"
+
+java -cp "$classpath${sep}$(native "$work")" CompileAbc "$(native "$original")" "$(native "$work/youtube.abc")" \
+  "$(native "$here/youtube-stub/flashnet/youtube/StateChangeEvent.as")" \
+  "$(native "$here/youtube-stub/flashnet/youtube/YouTubeOffline.as")"
+node "$here/pack-swf.mjs" "$work/youtube.abc" flashnet.youtube.YouTubeOffline "$stub"
